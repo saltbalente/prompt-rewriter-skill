@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,14 +11,17 @@ SCRIPT = ROOT / "scripts" / "rewrite_prompt.py"
 
 
 class RewritePromptCliTests(unittest.TestCase):
-    def run_cli(self, *args, stdin_text=None):
-        command = [sys.executable, str(SCRIPT), *args]
+    def run_cli(self, *args, stdin_text=None, cwd=None):
+        command = [sys.executable, str(SCRIPT)]
+        if cwd is not None:
+            command.extend(["--workspace", str(cwd)])
+        command.extend(args)
         return subprocess.run(
             command,
             input=stdin_text,
             text=True,
             capture_output=True,
-            cwd=ROOT,
+            cwd=cwd or ROOT,
         )
 
     def test_positional_input_produces_structured_text_sections(self):
@@ -86,7 +90,8 @@ class RewritePromptCliTests(unittest.TestCase):
         self.assertIn("objetivo", result.stdout.lower())
 
     def test_short_english_prompt_stays_in_english(self):
-        result = self.run_cli("Fix this")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = self.run_cli("Fix this", cwd=Path(temp_dir))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Language: en", result.stdout)
@@ -97,6 +102,61 @@ class RewritePromptCliTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("No prompt text provided.", result.stderr)
+
+    def test_code_workspace_auto_switches_to_coding_mode(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            (workspace / "package.json").write_text('{"name":"demo","dependencies":{"react":"18.0.0"}}')
+
+            result = self.run_cli(
+                "fix the login form validation flow",
+                cwd=workspace,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Mode: coding", result.stdout)
+        self.assertIn("Stack: JavaScript/Node", result.stdout)
+        self.assertIn("Acceptance Criteria", result.stdout)
+
+    def test_workspace_context_is_included_compactly_in_coding_prompt(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            (workspace / "pyproject.toml").write_text("[project]\nname='demo'\n")
+            (workspace / "workspace-context.md").write_text(
+                "project_type: api\n"
+                "stack: Python, FastAPI\n"
+                "current_goal: stabilize billing webhook retries\n"
+                "active_area: payments/webhooks\n"
+                "key_files: app/webhooks.py, tests/test_webhooks.py\n"
+                "constraints: preserve public API\n"
+                "last_iteration: retries added but tests still missing\n"
+                "next_prompt_focus: add tests and tighten error handling\n"
+            )
+
+            result = self.run_cli(
+                "continue with the webhook work",
+                cwd=workspace,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Mode: coding", result.stdout)
+        self.assertIn("Python, FastAPI", result.stdout)
+        self.assertIn("payments/webhooks", result.stdout)
+        self.assertIn("tests still missing", result.stdout)
+
+    def test_source_files_without_manifest_still_trigger_coding_mode(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            (workspace / "scripts").mkdir()
+            (workspace / "scripts" / "tool.py").write_text("print('ok')\n")
+
+            result = self.run_cli(
+                "keep iterating on this tool",
+                cwd=workspace,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Mode: coding", result.stdout)
 
 
 if __name__ == "__main__":

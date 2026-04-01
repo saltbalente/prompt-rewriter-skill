@@ -2,6 +2,20 @@
 
 ## Modes
 
+### `coding`
+
+Use when the current workspace contains code or the request is part of an iterative software task.
+
+Output bias:
+
+- technical objective first
+- real workspace context
+- active files or modules
+- constraints from prior iterations
+- acceptance and verification steps
+
+If `workspace-context.md` exists, prefer its compact summary over re-discovering everything from scratch.
+
 ### `correct`
 
 Use when the prompt is already mostly complete and only needs language cleanup.

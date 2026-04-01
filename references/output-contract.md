@@ -33,6 +33,11 @@ Required top-level keys:
 - `optional_variants`
 - `missing_details`
 
+Optional top-level keys in coding-aware runs:
+
+- `workspace_stack`
+- `workspace_context`
+
 Suggested shape:
 
 ```json
@@ -56,3 +61,5 @@ Suggested shape:
 Compatibility rule:
 
 Keep these keys stable across revisions unless a versioned contract is introduced later.
+
+In `coding` mode, `workspace_stack` should stay compact and `workspace_context` should remain a short summary rather than a full workspace dump.

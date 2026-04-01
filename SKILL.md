@@ -1,6 +1,6 @@
 ---
 name: prompt-rewriter-skill
-description: Rewrite, restructure, correct, summarize, and professionalize rough user prompts for AI systems. Use when a user asks to improve a prompt, rewrite a request, clean up instructions, turn vague ideas into usable prompts, preserve intent while improving clarity, adapt prompt tone or audience, or prepare a prompt for coding, business, sales, creative, or technical AI workflows.
+description: Rewrite, restructure, correct, summarize, and professionalize rough user prompts for AI systems. Use when a user asks to improve a prompt, rewrite a request, clean up instructions, turn vague ideas into usable prompts, preserve intent while improving clarity, adapt prompt tone or audience, or prepare a prompt for coding, business, sales, creative, or technical AI workflows. When the current workspace contains source code, default to a coding-oriented rewrite that uses the workspace context and any local `workspace-context.md` memory file to produce more structured technical prompts.
 ---
 
 # Prompt Rewriter Skill
@@ -15,6 +15,7 @@ Turn rough prompt input into a cleaner prompt that is easier for another AI syst
 2. Preserve meaning before style.
 3. Keep the original language unless the user explicitly asks for another one.
 4. Choose the lightest useful operation:
+   - `coding` when the workspace contains code
    - `correct` for grammar and wording cleanup
    - `rewrite` for a cleaner final prompt
    - `summarize` for long, repetitive prompts
@@ -24,6 +25,39 @@ Turn rough prompt input into a cleaner prompt that is easier for another AI syst
    - `translate-style` for adapting tone or audience
 5. Return a ready-to-use final prompt.
 6. Add `Missing Details` only when critical gaps would materially affect the result.
+
+## Coding Default
+
+When the current workspace contains code, treat `coding` as the default mode unless the user explicitly asks for a different operation.
+
+In `coding` mode:
+
+- inspect cheap repo signals first
+- read `workspace-context.md` if it exists
+- reuse prior iteration context without dumping excessive detail
+- generate a technical prompt that is ready for another coding model
+
+The default technical structure should prioritize:
+
+- objective
+- workspace context
+- relevant files or areas
+- real constraints
+- acceptance criteria
+- verification steps
+
+If `workspace-context.md` exists, keep it compact and durable. Prefer these fields:
+
+- `project_type`
+- `stack`
+- `current_goal`
+- `active_area`
+- `key_files`
+- `constraints`
+- `last_iteration`
+- `next_prompt_focus`
+
+Do not treat it as a chronological log. Keep it short and prune aggressively.
 
 ## Working Rules
 
@@ -107,6 +141,10 @@ Use when the goal stays the same but the style must change, such as:
 
 For examples and tone guidance, read `references/modes.md`.
 
+### `coding`
+
+Use when the workspace contains source code or when the user is clearly asking for technical software work. The result should be a more structured engineering prompt by default, not a generic rewrite.
+
 ## Recommended Rewrite Pattern
 
 When the prompt needs full improvement, aim for this internal structure:
@@ -120,6 +158,8 @@ When the prompt needs full improvement, aim for this internal structure:
 
 Use only the parts that materially improve the prompt. Do not bloat simple requests.
 
+When `coding` is active, bias the structure toward software execution rather than generic prompt polish.
+
 ## When To Use The CLI
 
 Use `scripts/rewrite_prompt.py` when you need deterministic local behavior, repeatable examples, or JSON output for automation.
@@ -130,6 +170,7 @@ Common commands:
 python scripts/rewrite_prompt.py "hazme un prompt para vender una app"
 python scripts/rewrite_prompt.py --mode summarize < examples/messy-spanish.txt
 python scripts/rewrite_prompt.py --json --mode rewrite "Make this better for a B2B sales email"
+python scripts/rewrite_prompt.py --workspace /path/to/repo "continue fixing the webhook flow"
 ```
 
 ## Resources
@@ -137,6 +178,8 @@ python scripts/rewrite_prompt.py --json --mode rewrite "Make this better for a B
 ### `scripts/rewrite_prompt.py`
 
 Use for deterministic prompt restructuring, language preservation defaults, and JSON/plain-text output.
+
+It also detects code workspaces, reads `workspace-context.md`, and switches to `coding` mode automatically when appropriate.
 
 ### `references/modes.md`
 

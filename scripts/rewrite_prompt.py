@@ -3,9 +3,11 @@ import argparse
 import json
 import re
 import sys
+from pathlib import Path
 
 
 SUPPORTED_MODES = {
+    "coding",
     "rewrite",
     "correct",
     "summarize",
@@ -13,6 +15,32 @@ SUPPORTED_MODES = {
     "structure",
     "systematize",
     "translate-style",
+}
+
+CODE_MARKERS = {
+    "package.json": "JavaScript/Node",
+    "tsconfig.json": "TypeScript",
+    "pyproject.toml": "Python",
+    "requirements.txt": "Python",
+    "Cargo.toml": "Rust",
+    "go.mod": "Go",
+    "pom.xml": "Java",
+    "build.gradle": "Java/Kotlin",
+    "build.gradle.kts": "Kotlin",
+    "composer.json": "PHP",
+}
+
+SOURCE_FILE_PATTERNS = {
+    "*.py": "Python",
+    "*.js": "JavaScript/Node",
+    "*.ts": "TypeScript",
+    "*.tsx": "TypeScript/React",
+    "*.jsx": "JavaScript/React",
+    "*.rs": "Rust",
+    "*.go": "Go",
+    "*.java": "Java",
+    "*.kt": "Kotlin",
+    "*.php": "PHP",
 }
 
 
@@ -28,7 +56,16 @@ def parse_args():
     parser.add_argument("--lang", choices=["es", "en"])
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--json", action="store_true", dest="json_output")
+    parser.add_argument(
+        "--workspace",
+        default=".",
+        help="Workspace root used for code detection and workspace-context.md.",
+    )
     return parser.parse_args()
+
+
+def normalize_text(text):
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def read_prompt(positional_prompt):
@@ -40,10 +77,6 @@ def read_prompt(positional_prompt):
             return stdin_text
         raise SystemExit("No prompt text provided.")
     raise SystemExit("No prompt text provided.")
-
-
-def normalize_text(text):
-    return re.sub(r"\s+", " ", text).strip()
 
 
 def detect_language(text):
@@ -87,7 +120,55 @@ def detect_language(text):
     return "en"
 
 
-def infer_mode(text):
+def find_code_workspace_stack(workspace):
+    workspace = workspace.resolve()
+    found = []
+    for marker, stack in CODE_MARKERS.items():
+        if (workspace / marker).exists():
+            found.append(stack)
+    if not found:
+        for pattern, stack in SOURCE_FILE_PATTERNS.items():
+            if any(workspace.glob(pattern)):
+                found.append(stack)
+        if not found:
+            for folder in ("src", "app", "lib", "scripts", "tests"):
+                folder_path = workspace / folder
+                if not folder_path.exists():
+                    continue
+                for pattern, stack in SOURCE_FILE_PATTERNS.items():
+                    if any(folder_path.rglob(pattern)):
+                        found.append(stack)
+    unique = []
+    for item in found:
+        if item not in unique:
+            unique.append(item)
+    if unique:
+        return ", ".join(unique)
+    return ""
+
+
+def read_workspace_context(workspace):
+    context_path = workspace / "workspace-context.md"
+    if not context_path.exists():
+        return {}
+
+    parsed = {}
+    for raw_line in context_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        cleaned_key = key.strip().lower().replace(" ", "_")
+        cleaned_value = normalize_text(value)
+        if cleaned_value:
+            parsed[cleaned_key] = cleaned_value
+    return parsed
+
+
+def infer_mode(text, workspace):
+    if find_code_workspace_stack(workspace):
+        return "coding"
+
     lowered = text.lower()
     if len(text) > 240:
         return "summarize"
@@ -115,13 +196,24 @@ def build_intent(text, language, mode):
     return f"{mode} a request about: {snippet}"
 
 
-def detect_missing_details(text, language):
+def detect_missing_details(text, language, mode):
     lowered = text.lower()
     issues = []
     if len(text.split()) <= 4:
         issues.append(
-            "Falta definir el objetivo principal." if language == "es" else "Primary goal is missing."
+            "Falta definir el objetivo principal."
+            if language == "es"
+            else "Primary goal is missing."
         )
+    if mode == "coding":
+        if not any(token in lowered for token in ["test", "tests", "valid", "verify", "bug", "feature", "refactor"]):
+            issues.append(
+                "Falta indicar el tipo de trabajo tecnico o criterio de validacion."
+                if language == "es"
+                else "Technical task type or validation criteria is missing."
+            )
+        return issues
+
     if not any(token in lowered for token in ["para", "to", "audiencia", "audience"]):
         issues.append(
             "Falta indicar la audiencia o destinatario."
@@ -137,7 +229,93 @@ def detect_missing_details(text, language):
     return issues
 
 
-def build_improved_prompt(text, mode, tone, audience, output_format, language, strict):
+def build_coding_prompt(text, language, workspace_stack, workspace_context, strict):
+    project_type = workspace_context.get("project_type", "codebase")
+    current_goal = workspace_context.get("current_goal", "")
+    active_area = workspace_context.get("active_area", "")
+    key_files = workspace_context.get("key_files", "")
+    constraints = workspace_context.get("constraints", "")
+    last_iteration = workspace_context.get("last_iteration", "")
+    next_prompt_focus = workspace_context.get("next_prompt_focus", "")
+
+    if language == "es":
+        lines = [
+            "Actua como un ingeniero de software senior.",
+            f"Objetivo tecnico: {text}",
+            f"Tipo de proyecto: {project_type}",
+            f"Stack: {workspace_stack or 'No detectado'}",
+        ]
+        if current_goal:
+            lines.append(f"Meta actual del workspace: {current_goal}")
+        if active_area:
+            lines.append(f"Area activa: {active_area}")
+        if key_files:
+            lines.append(f"Archivos clave: {key_files}")
+        if constraints:
+            lines.append(f"Restricciones: {constraints}")
+        if last_iteration:
+            lines.append(f"Ultima iteracion: {last_iteration}")
+        if next_prompt_focus:
+            lines.append(f"Enfoque inmediato: {next_prompt_focus}")
+        lines.extend(
+            [
+                "Entrega un prompt tecnico estructurado con:",
+                "- objetivo",
+                "- contexto del workspace",
+                "- archivos o areas relevantes",
+                "- restricciones reales",
+                "- criterios de aceptacion",
+                "- pasos de verificacion",
+            ]
+        )
+        lines.append(
+            "No inventes detalles fuera del contexto disponible."
+            if strict
+            else "Si falta contexto critico, explicitalo sin romper la continuidad de la iteracion."
+        )
+        return "\n".join(lines)
+
+    lines = [
+        "Act as a senior software engineer.",
+        f"Technical objective: {text}",
+        f"Project type: {project_type}",
+        f"Stack: {workspace_stack or 'Unknown'}",
+    ]
+    if current_goal:
+        lines.append(f"Current workspace goal: {current_goal}")
+    if active_area:
+        lines.append(f"Active area: {active_area}")
+    if key_files:
+        lines.append(f"Key files: {key_files}")
+    if constraints:
+        lines.append(f"Constraints: {constraints}")
+    if last_iteration:
+        lines.append(f"Last iteration: {last_iteration}")
+    if next_prompt_focus:
+        lines.append(f"Immediate focus: {next_prompt_focus}")
+    lines.extend(
+        [
+            "Deliver a structured technical prompt with:",
+            "- objective",
+            "- workspace context",
+            "- relevant files or areas",
+            "- real constraints",
+            "- Acceptance Criteria",
+            "- verification steps",
+        ]
+    )
+    lines.append(
+        "Do not invent details beyond the available context."
+        if strict
+        else "If critical context is missing, state it without breaking iteration continuity."
+    )
+    return "\n".join(lines)
+
+
+def build_improved_prompt(text, mode, tone, audience, output_format, language, strict, workspace_stack, workspace_context):
+    if mode == "coding":
+        return build_coding_prompt(text, language, workspace_stack, workspace_context, strict)
+
     audience_line = audience or (
         "la audiencia adecuada" if language == "es" else "the right audience"
     )
@@ -237,7 +415,18 @@ def build_improved_prompt(text, mode, tone, audience, output_format, language, s
     return templates[mode]
 
 
-def build_optional_variants(text, language):
+def build_optional_variants(text, language, mode):
+    if mode == "coding":
+        if language == "es":
+            return [
+                {"label": "bugfix", "prompt": f"Reformula esto como prompt tecnico de bugfix: {text}"},
+                {"label": "feature", "prompt": f"Reformula esto como prompt tecnico de feature: {text}"},
+            ]
+        return [
+            {"label": "bugfix", "prompt": f"Reframe this as a bugfix prompt: {text}"},
+            {"label": "feature", "prompt": f"Reframe this as a feature prompt: {text}"},
+        ]
+
     if language == "es":
         return [
             {"label": "concise", "prompt": f"Reescribe esto en una version mas breve: {text}"},
@@ -259,10 +448,16 @@ def render_text(payload):
     lines = [
         f"Mode: {payload['mode']}",
         f"Language: {payload['language']}",
-        f"Intent: {payload['intent']}",
-        "Improved Prompt:",
-        payload["improved_prompt"],
     ]
+    if payload["workspace_stack"]:
+        lines.append(f"Stack: {payload['workspace_stack']}")
+    lines.extend(
+        [
+            f"Intent: {payload['intent']}",
+            "Improved Prompt:",
+            payload["improved_prompt"],
+        ]
+    )
     if payload["optional_variants"]:
         lines.append("Optional Variants:")
         for variant in payload["optional_variants"]:
@@ -276,13 +471,18 @@ def render_text(payload):
 
 def main():
     args = parse_args()
+    workspace = Path(args.workspace).resolve()
     raw_text = read_prompt(args.prompt)
     text = normalize_text(raw_text)
     language = args.lang or detect_language(text)
-    mode = args.mode or infer_mode(text)
+    workspace_context = read_workspace_context(workspace)
+    workspace_stack = workspace_context.get("stack") or find_code_workspace_stack(workspace)
+    mode = args.mode or infer_mode(text, workspace)
     payload = {
         "mode": mode,
         "language": language,
+        "workspace_stack": workspace_stack,
+        "workspace_context": workspace_context,
         "intent": build_intent(text, language, mode),
         "improved_prompt": build_improved_prompt(
             text,
@@ -292,9 +492,11 @@ def main():
             args.output_format,
             language,
             args.strict,
+            workspace_stack,
+            workspace_context,
         ),
-        "optional_variants": build_optional_variants(text, language),
-        "missing_details": detect_missing_details(text, language),
+        "optional_variants": build_optional_variants(text, language, mode),
+        "missing_details": detect_missing_details(text, language, mode),
     }
 
     if args.json_output:
