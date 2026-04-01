@@ -1,0 +1,4 @@
+interface:
+  display_name: "Prompt Rewriter"
+  short_description: "Rewrite and structure AI prompts"
+  default_prompt: "Use $prompt-rewriter-skill to rewrite and professionalize this AI prompt."
